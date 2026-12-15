@@ -129,6 +129,8 @@ as $$
 $$;
 
 grant execute on function public.is_member, public.taken_names, public.oggi, public.locked_notes to authenticated;
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.profiles, public.meetings, public.busy, public.todos, public.notes, public.settings to authenticated;
 
 -- Foto dei ricordi (private)
 insert into storage.buckets (id, name, public)
