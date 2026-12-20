@@ -109,6 +109,12 @@
         { id: uid(), text: 'Weekend a Parigi', cat: 'Viaggi', done: false },
         { id: uid(), text: 'Serata film horror', cat: 'Film', done: true }
       ],
+      scratch: [
+        { id: uid(), day: k(-9), game: 'Miliardario', price: 5, win: 10, who: 'antonella' },
+        { id: uid(), day: k(-9), game: 'Turista per sempre', price: 5, win: 0, who: 'andrea' },
+        { id: uid(), day: k(-17), game: 'Miliardario', price: 5, win: 0, who: 'andrea' },
+        { id: uid(), day: k(-17), game: 'Turista per sempre', price: 5, win: 5, who: 'antonella' }
+      ],
       notes: [
         { id: uid(), author: 'u-andrea', unlock_date: k(0), body: 'Buongiorno amore, manca sempre meno!' },
         { id: uid(), author: 'u-andrea', unlock_date: k(-1), body: 'Ti penso.' },
@@ -129,7 +135,7 @@
         var tk = todayKey();
         return Promise.resolve({
           profiles: clone(data.profiles), settings: clone(data.settings),
-          meetings: clone(data.meetings), busy: clone(data.busy), todos: clone(data.todos),
+          meetings: clone(data.meetings), busy: clone(data.busy), todos: clone(data.todos), scratch: clone(data.scratch),
           notes: clone(data.notes.filter(function (n) { return n.author === me.id || n.unlock_date <= tk; })),
           locked: data.notes.filter(function (n) { return n.author !== me.id && n.unlock_date > tk; }).map(function (n) { return { id: n.id, unlock_date: n.unlock_date }; })
         });
@@ -168,9 +174,10 @@
         q(sb.from('busy').select('*').order('day')),
         q(sb.from('todos').select('*').order('created_at')),
         q(sb.from('notes').select('*').order('unlock_date')),
-        q(sb.rpc('locked_notes'))
+        q(sb.rpc('locked_notes')),
+        sb.from('scratch').select('*').order('day', { ascending: false }).order('created_at').then(function (r) { return r.error ? null : r.data; })
       ]).then(function (r) {
-        return { profiles: r[0] || [], settings: (r[1] && r[1].value) || {}, meetings: r[2] || [], busy: r[3] || [], todos: r[4] || [], notes: r[5] || [], locked: r[6] || [] };
+        return { profiles: r[0] || [], settings: (r[1] && r[1].value) || {}, meetings: r[2] || [], busy: r[3] || [], todos: r[4] || [], notes: r[5] || [], locked: r[6] || [], scratch: r[7] || [], scratchMissing: r[7] === null };
       });
     },
     save: function (table, row) {
@@ -197,7 +204,7 @@
   var S = {
     user: null, me: null, data: null, urls: {},
     tab: 'home', month: null, sel: todayKey(),
-    trips: 'map', cat: 'Tutto', openNote: null, place: null,
+    trips: 'map', cat: 'Tutto', list: 'todo', openNote: null, place: null,
     authMode: 'in', authErr: '', authInfo: '', busyUI: false
   };
   function meKey() { return S.me ? S.me.name.toLowerCase() : 'antonella'; }
@@ -479,10 +486,51 @@
   }
 
   function vList() {
+    var seg = '<div class="seg"><button data-a="listseg" data-v="todo" class="' + (S.list === 'todo' ? 'on' : '') + '">Da fare</button><button data-a="listseg" data-v="gratta" class="' + (S.list === 'gratta' ? 'on' : '') + '">Gratta e vinci</button></div>';
+    return S.list === 'gratta' ? vGratta(seg) : vTodo(seg);
+  }
+  function eur(n) { n = +n || 0; var neg = n < 0; n = Math.abs(n); var s = (Math.round(n * 100) % 100) ? n.toFixed(2).replace('.', ',') : num(n); return (neg ? '−' : '') + s + ' €'; }
+  function vGratta(seg) {
+    if (S.data.scratchMissing) return '<div class="stack"><h1>Insieme</h1>' + seg + '<div class="empty">Manca ancora la tabella dei gratta e vinci nel database: incolla il file gratta.sql nel SQL Editor di Supabase e ricarica.</div></div>';
+    var all = S.data.scratch || [];
+    var scratched = all.filter(function (t) { return t.win != null; });
+    var spent = all.reduce(function (a, t) { return a + (+t.price || 0); }, 0);
+    var won = scratched.reduce(function (a, t) { return a + (+t.win || 0); }, 0);
+    var wins = scratched.filter(function (t) { return +t.win > 0; });
+    var best = wins.reduce(function (b, t) { return !b || +t.win > +b.win ? t : b; }, null);
+    var bal = won - spent;
+    var games = {};
+    all.forEach(function (t) { var g = games[t.game] || (games[t.game] = { n: 0, spent: 0, won: 0, wins: 0 }); g.n++; g.spent += +t.price || 0; g.won += +t.win || 0; if (+t.win > 0) g.wins++; });
+    var days = {};
+    all.forEach(function (t) { (days[t.day] = days[t.day] || []).push(t); });
+    var dayKeys = Object.keys(days).sort().reverse();
+    var ms = meetings();
+    var hist = dayKeys.map(function (d) {
+      var m = ms.find(function (x) { return d >= x.date_from && d <= x.date_to; });
+      var tot = days[d].reduce(function (a, t) { return a + (+t.win || 0); }, 0);
+      return '<div class="between" style="margin-top:4px"><h2 style="font-size:15px">' + cap(fmtDay(d)) + ' ' + parse(d).getFullYear() + (m ? ' <span class="muted" style="font-weight:500">· ' + esc(m.title) + '</span>' : '') + '</h2>' + (tot > 0 ? '<span class="small" style="font-weight:600;color:#1F6B3A">+' + eur(tot) + '</span>' : '') + '</div>' +
+        days[d].map(function (t) {
+          var res = t.win == null ? '<span class="pill" style="background:#F3E8E3;color:#4A3A44">Da grattare</span>' : +t.win > 0 ? '<span class="pill" style="background:#DCF1E2;color:#1F6B3A">Vinto ' + eur(t.win) + '</span>' : '<span class="small muted" style="font-weight:600">Niente</span>';
+          return '<button class="item" data-a="editticket" data-v="' + t.id + '"><div class="dotk" style="background:' + (t.game === 'Miliardario' ? '#C98A12' : t.game === 'Turista per sempre' ? '#2E8A6B' : '#8A7480') + '"></div><div class="grow"><div class="t">' + esc(t.game) + '</div><div class="s">' + eur(t.price) + (t.who ? ' · grattato da ' + NAME[t.who] : '') + '</div></div>' + res + '</button>';
+        }).join('');
+    }).join('');
+    return '<div class="stack"><h1>Insieme</h1>' + seg +
+      '<div class="hero" style="gap:4px"><div class="lbl">' + (bal >= 0 ? 'Siamo in attivo di' : 'Il nostro bilancio') + '</div><div class="serif" style="font-size:44px;font-weight:600;line-height:1.1">' + (bal > 0 ? '+' : '') + eur(bal) + '</div>' +
+      '<div class="small" style="color:#C9D6F0">Spesi ' + eur(spent) + ' · vinti ' + eur(won) + '</div></div>' +
+      '<div class="grid3"><div class="stat"><div class="v">' + all.length + '</div><div class="l">biglietti</div></div><div class="stat"><div class="v">' + wins.length + '</div><div class="l">vincenti</div></div><div class="stat"><div class="v">' + (best ? eur(best.win) : '–') + '</div><div class="l">vincita più alta</div></div></div>' +
+      '<button class="btn rose block" data-a="newscratch">' + ic(I.plus, 18) + 'Aggiungi i nostri gratta e vinci</button>' +
+      (Object.keys(games).length ? '<div class="card" style="overflow:hidden">' + Object.keys(games).sort(function (a, b) { return games[b].n - games[a].n; }).map(function (g) {
+        var x = games[g];
+        return '<div class="todo" style="padding-right:16px"><div class="grow"><div style="font-weight:600">' + esc(g) + '</div><div class="tiny muted" style="margin-top:2px">' + plural(x.n, 'biglietto', 'biglietti') + ' · ' + plural(x.wins, 'vincente', 'vincenti') + '</div></div><div style="text-align:right"><div class="small" style="font-weight:600">' + eur(x.won - x.spent) + '</div><div class="tiny muted">vinti ' + eur(x.won) + '</div></div></div>';
+      }).join('') + '</div>' : '') +
+      (hist || '<div class="empty">Ogni volta che vi vedete segnate qui i vostri due gratta e vinci, e poi quanto avete vinto.</div>') +
+      '</div>';
+  }
+  function vTodo(seg) {
     var cats = ['Tutto', 'Film', 'Viaggi', 'Ristoranti', 'Altro'];
     var all = S.data.todos || [];
     var list = all.filter(function (t) { return S.cat === 'Tutto' || t.cat === S.cat; }).sort(function (a, b) { return (a.done === b.done) ? 0 : a.done ? 1 : -1; });
-    return '<div class="stack"><h1>Da fare insieme</h1>' +
+    return '<div class="stack"><h1>Insieme</h1>' + seg +
       '<div class="chips">' + cats.map(function (c) { return '<button class="chip' + (S.cat === c ? ' on' : '') + '" data-a="cat" data-v="' + c + '">' + c + '</button>'; }).join('') + '</div>' +
       '<form id="todoform" class="row" style="gap:8px"><label class="field grow"><span class="sr" style="position:absolute;left:-9999px">Nuova cosa da fare</span><input name="text" placeholder="Aggiungi qualcosa…" autocomplete="off" required></label>' +
       '<label class="field" style="width:118px"><span style="position:absolute;left:-9999px">Categoria</span><select name="cat">' + cats.slice(1).map(function (c) { return '<option' + ((S.cat === c || (S.cat === 'Tutto' && c === 'Altro')) ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select></label>' +
@@ -500,7 +548,7 @@
   function openSheet(f) { F = f; drawSheet(); }
   function drawSheet() {
     if (!F) return;
-    var h = ({ meet: shMeet, busy: shBusy, note: shNote, settings: shSettings })[F.kind]();
+    var h = ({ meet: shMeet, busy: shBusy, note: shNote, settings: shSettings, scratch: shScratch })[F.kind]();
     sheetRoot.innerHTML = '<div class="overlay" data-a="overlay"><div class="sheet" role="dialog" aria-modal="true">' + h + '</div></div>';
   }
   function kindSeg() {
@@ -555,9 +603,38 @@
       '<div class="card pad small muted" style="margin-top:8px">Sei entrata come <b>' + esc(S.me ? S.me.name : '') + '</b>' + (S.user && S.user.email ? ' (' + esc(S.user.email) + ')' : '') + '.</div>' +
       '<button type="button" class="btn ghost block" data-a="logout">Esci</button></form>';
   }
+  var GAMES = ['Miliardario', 'Turista per sempre'];
+  function lastPrice(game) {
+    var t = (S.data.scratch || []).filter(function (x) { return x.game === game; })[0];
+    return t ? String(+t.price) : '5';
+  }
+  function shScratch() {
+    var opts = GAMES.slice();
+    (S.data.scratch || []).forEach(function (t) { if (opts.indexOf(t.game) < 0) opts.push(t.game); });
+    return '<h2>' + (F.id ? 'Gratta e vinci' : 'I nostri gratta e vinci') + '</h2><form id="sheetform" class="stack" style="gap:12px">' +
+      '<label class="field">Giorno<input type="date" name="day" value="' + esc(F.day) + '" required></label>' +
+      F.rows.map(function (r, i) {
+        return '<div class="card pad stack" style="gap:10px">' +
+          '<div class="between"><b>' + (F.id ? 'Biglietto' : 'Biglietto ' + (i + 1)) + '</b>' + (!F.id && F.rows.length > 1 ? '<button type="button" class="x" style="width:36px;height:36px" data-a="sdelrow" data-v="' + i + '" aria-label="Togli biglietto">' + ic(I.x, 16) + '</button>' : '') + '</div>' +
+          '<label class="field">Quale<input name="game_' + i + '" value="' + esc(r.game) + '" list="games" required></label>' +
+          '<div class="grid2"><label class="field">Costo (€)<input type="number" inputmode="decimal" step="0.5" min="0" name="price_' + i + '" value="' + esc(r.price) + '" required></label>' +
+          '<label class="field">Vinto (€)<input type="number" inputmode="decimal" step="0.5" min="0" name="win_' + i + '" value="' + esc(r.win) + '" placeholder="Da grattare"></label></div>' +
+          '<div class="choices" style="grid-template-columns:1fr 1fr">' + ['antonella', 'andrea'].map(function (w) { return '<button type="button" data-a="swho" data-v="' + i + ':' + w + '" class="' + (r.who === w ? 'on' : '') + '">Gratta ' + NAME[w] + '</button>'; }).join('') + '</div>' +
+          '</div>';
+      }).join('') +
+      '<datalist id="games">' + opts.map(function (g) { return '<option value="' + esc(g) + '">'; }).join('') + '</datalist>' +
+      '<div class="hint">Lascia "Vinto" vuoto se non l’avete ancora grattato, e 0 se non avete vinto niente.</div>' +
+      (!F.id ? '<button type="button" class="btn ghost" data-a="saddrow">' + ic(I.plus, 16) + 'Un altro biglietto</button>' : '') +
+      '<div class="row" style="margin-top:6px">' + (F.id ? '<button type="button" class="btn danger" data-a="fdelete">Elimina</button>' : '') +
+      '<button type="button" class="btn ghost grow" data-a="close">Annulla</button><button type="submit" class="btn rose grow"' + (F.saving ? ' disabled' : '') + '>Salva</button></div></form>';
+  }
   function readForm() {
     var f = document.getElementById('sheetform'); if (!f) return;
-    Array.prototype.forEach.call(f.elements, function (el) { if (el.name) F[el.name] = el.value; });
+    Array.prototype.forEach.call(f.elements, function (el) {
+      if (!el.name) return;
+      var m = el.name.match(/^(game|price|win)_(\d+)$/);
+      if (m && F.rows) F.rows[+m[2]][m[1]] = el.value; else F[el.name] = el.value;
+    });
   }
 
   function newMeetForm(day) {
@@ -628,6 +705,15 @@
       if (F.id) n.id = F.id;
       return DB.save('notes', n).then(function () { return done('Bigliettino salvato'); }).catch(fail);
     }
+    if (F.kind === 'scratch') {
+      var rows = F.rows.map(function (r) {
+        var o = { day: F.day, game: (r.game || '').trim() || 'Gratta e vinci', price: Math.max(0, parseFloat(String(r.price).replace(',', '.')) || 0), win: r.win === '' || r.win == null ? null : Math.max(0, parseFloat(String(r.win).replace(',', '.')) || 0), who: r.who || null };
+        if (r.id) o.id = r.id;
+        return o;
+      });
+      return rows.reduce(function (p, o) { return p.then(function () { return DB.save('scratch', o); }); }, Promise.resolve())
+        .then(function () { return done(rows.some(function (o) { return o.win > 0; }) ? 'Salvato. Complimenti!' : 'Salvato'); }).catch(fail);
+    }
     if (F.kind === 'settings') {
       var cur = S.data.settings || {};
       var next = Object.assign({}, cur, { met: F.met || null, engaged: F.engaged || null });
@@ -661,7 +747,7 @@
   function confirmDelete() {
     if (!F || !F.id) return;
     if (!F.confirm) { F.confirm = true; readForm(); drawSheet(); var b = sheetRoot.querySelector('[data-a="fdelete"]'); if (b) b.textContent = 'Conferma'; return; }
-    var table = { meet: 'meetings', busy: 'busy', note: 'notes' }[F.kind];
+    var table = { meet: 'meetings', busy: 'busy', note: 'notes', scratch: 'scratch' }[F.kind];
     var photos = F.kind === 'meet' ? (F.orig.photos || []) : [];
     DB.remove(table, F.id).then(function () { DB.removePhotos(photos); closeSheet(); toast('Eliminato'); return reload(); }).catch(function (e) { toast('Errore: ' + (e.message || e)); });
   }
@@ -710,6 +796,20 @@
       case 'fdelphoto': readForm(); var p = F.photos.splice(+v, 1)[0]; if (p) F.removed.push(p); drawSheet(); break;
       case 'fdelete': confirmDelete(); break;
       case 'deltodo': DB.remove('todos', v).then(reload); break;
+      case 'listseg': S.list = v; render(); break;
+      case 'newscratch':
+        var mw = meKey(), ow = other();
+        openSheet({ kind: 'scratch', id: null, day: todayKey(), rows: [
+          { game: GAMES[0], price: lastPrice(GAMES[0]), win: '', who: mw },
+          { game: GAMES[1], price: lastPrice(GAMES[1]), win: '', who: ow }] });
+        break;
+      case 'editticket':
+        var tk0 = (S.data.scratch || []).find(function (x) { return x.id === v; }); if (!tk0) return;
+        openSheet({ kind: 'scratch', id: tk0.id, day: tk0.day, rows: [{ id: tk0.id, game: tk0.game, price: String(+tk0.price), win: tk0.win == null ? '' : String(+tk0.win), who: tk0.who }] });
+        break;
+      case 'saddrow': readForm(); F.rows.push({ game: '', price: '5', win: '', who: meKey() }); drawSheet(); break;
+      case 'sdelrow': readForm(); F.rows.splice(+v, 1); drawSheet(); break;
+      case 'swho': readForm(); var pp = v.split(':'); F.rows[+pp[0]].who = pp[1]; drawSheet(); break;
     }
   });
   document.addEventListener('change', function (e) {

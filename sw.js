@@ -1,5 +1,5 @@
 // Prima prova la rete (così gli aggiornamenti arrivano subito), se manca usa la copia salvata.
-const CACHE = 'noi-v1';
+const CACHE = 'noi-v2';
 const FILES = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.webmanifest',
   './vendor/supabase.js', './vendor/leaflet.js', './vendor/leaflet.css',
   './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png'];
