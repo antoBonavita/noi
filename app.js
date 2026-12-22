@@ -428,13 +428,17 @@
     } else {
       var list = past.slice().reverse();
       body = list.length ? list.map(function (m) {
-        var ph = (m.photos || [])[0], url = ph && S.urls[ph];
+        var photos = (m.photos || []).filter(function (p) { return S.urls[p]; });
         var cls = m.host.replace('antonella', 'anto');
-        return '<button class="mem" data-a="editmeet" data-v="' + m.id + '"><div class="ph ' + cls + '"' + (url ? ' style="background-image:url(\'' + esc(url) + '\')"' : '') + '>' + (url ? '' : ic(I.photo, 34)) + '</div>' +
-          '<div class="bd"><div class="between tiny muted" style="font-weight:500"><span>' + fmtRange(m.date_from, m.date_to) + '</span><span>' + esc(placeName(m)) + '</span></div>' +
+        var top = photos.length ? '<div class="strip" data-strip="' + m.id + '">' + photos.map(function (p, i) {
+            return '<button class="shot" data-a="viewphoto" data-v="' + m.id + ':' + i + '" aria-label="Apri foto ' + (i + 1) + ' di ' + photos.length + '" style="background-image:url(\'' + esc(S.urls[p]) + '\')"></button>';
+          }).join('') + '</div>' + (photos.length > 1 ? '<span class="count">' + photos.length + ' foto</span>' : '')
+          : '<button class="ph ' + cls + '" data-a="editmeet" data-v="' + m.id + '" aria-label="Aggiungi foto">' + ic(I.photo, 34) + '</button>';
+        return '<div class="mem"><div class="memtop">' + top + '</div>' +
+          '<button class="bd" data-a="editmeet" data-v="' + m.id + '"><div class="between tiny muted" style="font-weight:500"><span>' + fmtRange(m.date_from, m.date_to) + '</span><span>' + esc(placeName(m)) + '</span></div>' +
           '<div style="font-weight:600;font-size:16px;margin-top:4px">' + esc(m.title) + '</div>' +
           '<div class="small" style="color:#4A3A44;margin-top:4px;line-height:1.45">' + (m.memory ? esc(m.memory) : '<span class="muted">Tocca per aggiungere foto e due righe di ricordo.</span>') + '</div>' +
-          ((m.photos || []).length > 1 ? '<div class="tiny muted" style="margin-top:6px">' + m.photos.length + ' foto</div>' : '') + '</div></button>';
+          '<div class="tiny" style="margin-top:8px;color:#23407A;font-weight:600">' + (photos.length ? 'Modifica o aggiungi foto' : 'Aggiungi foto e ricordo') + '</div></button></div>';
       }).join('') : '<div class="empty">I ricordi compaiono qui dopo ogni incontro.</div>';
     }
     return '<div class="stack"><h1>I nostri viaggi</h1>' + seg + body + '</div>';
@@ -540,6 +544,29 @@
       }).join('') + '</div>' : '<div class="empty">Film da vedere, viaggi da fare, ristoranti da provare: scriveteli qui.</div>') +
       '<div class="small muted">' + all.filter(function (t) { return t.done; }).length + ' fatte su ' + all.length + '</div></div>';
   }
+
+  // ---------- foto a tutto schermo ----------
+  function openViewer(mid, idx) {
+    var m = S.data.meetings.find(function (x) { return x.id === mid; }); if (!m) return;
+    var photos = (m.photos || []).filter(function (p) { return S.urls[p]; });
+    if (!photos.length) return;
+    var root = document.getElementById('viewer') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'viewer' }));
+    root.innerHTML = '<div class="lb" role="dialog" aria-modal="true" aria-label="Foto di ' + esc(m.title) + '">' +
+      '<div class="lbhead"><div><div style="font-weight:600">' + esc(m.title) + '</div><div class="tiny" style="opacity:.75">' + fmtRange(m.date_from, m.date_to) + ' · <span id="lbn">' + (idx + 1) + '</span> di ' + photos.length + '</div></div>' +
+      '<button class="lbx" data-a="closeviewer" aria-label="Chiudi">' + ic(I.x, 22) + '</button></div>' +
+      '<div class="lbstrip" id="lbstrip">' + photos.map(function (p) { return '<div class="lbslide"><img src="' + esc(S.urls[p]) + '" alt=""></div>'; }).join('') + '</div>' +
+      (photos.length > 1 ? '<button class="lbnav l" data-a="lbstep" data-v="-1" aria-label="Foto precedente">' + ic(I.left, 22) + '</button><button class="lbnav r" data-a="lbstep" data-v="1" aria-label="Foto successiva">' + ic(I.right, 22) + '</button>' : '') +
+      '</div>';
+    var st = document.getElementById('lbstrip');
+    st.scrollLeft = idx * st.clientWidth;
+    st.addEventListener('scroll', function () { var n = document.getElementById('lbn'); if (n) n.textContent = Math.round(st.scrollLeft / st.clientWidth) + 1; });
+  }
+  function closeViewer() { var r = document.getElementById('viewer'); if (r) r.innerHTML = ''; }
+  document.addEventListener('keydown', function (e) {
+    var st = document.getElementById('lbstrip'); if (!st) return;
+    if (e.key === 'Escape') closeViewer();
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') st.scrollBy({ left: (e.key === 'ArrowRight' ? 1 : -1) * st.clientWidth, behavior: 'smooth' });
+  });
 
   // ---------- fogli (sheet) ----------
   var sheetRoot = document.getElementById('sheet-root');
@@ -797,6 +824,9 @@
       case 'fdelete': confirmDelete(); break;
       case 'deltodo': DB.remove('todos', v).then(reload); break;
       case 'listseg': S.list = v; render(); break;
+      case 'viewphoto': var vp = v.split(':'); openViewer(vp[0], +vp[1]); break;
+      case 'closeviewer': closeViewer(); break;
+      case 'lbstep': var ls = document.getElementById('lbstrip'); if (ls) ls.scrollBy({ left: (+v) * ls.clientWidth, behavior: 'smooth' }); break;
       case 'newscratch':
         var mw = meKey(), ow = other();
         openSheet({ kind: 'scratch', id: null, day: todayKey(), rows: [
